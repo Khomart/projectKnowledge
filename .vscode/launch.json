@@ -1,0 +1,25 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "aws-sam",
+            "request": "direct-invoke",
+            "name": "Debug Lambda Function",
+            "invokeTarget": {
+                "target": "code",
+                "projectRoot": "${workspaceFolder}",
+                "lambdaHandler": "main"
+            },
+            "lambda": {
+                "runtime": "provided.al2",
+                "payload": {
+                    "json": {}
+                },
+                "environmentVariables": {
+                    "ATLASSIAN_DOMAIN": "khomichart",
+                    "SQS_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/135234974038/confluence-updates-queue"
+                }
+            }
+        }
+    ]
+}

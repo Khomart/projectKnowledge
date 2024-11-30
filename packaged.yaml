@@ -1,0 +1,18 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: confluence parser
+Resources:
+  TicketWsCmiCallback:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: projectKnowledge
+      Runtime: provided.al2023
+      CodeUri: s3://lambdadeploymentartifacts/27e45623e632767b5bd23d4d85f5b65d
+      Events:
+        CallbackCMI:
+          Type: Api
+          Properties:
+            Path: /my-function-path
+            Method: post
+    Metadata:
+      SamResourceId: TicketWsCmiCallback
