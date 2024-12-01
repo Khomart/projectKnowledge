@@ -34,9 +34,12 @@ type queryParam struct {
 	value string
 }
 
-const searchURLString = `content/search`
-const cqlParameterString = `type=page AND lastmodified >= "%s" AND lastmodified<="%s" ORDER BY lastmodified ASC`
-const pageURL = "/v2/pages/%s?expand=body.storage"
+const (
+	searchURLString    = `rest/api/content/search`
+	cqlParameterString = `type=page AND lastmodified >= "%s" AND lastmodified<="%s" ORDER BY lastmodified ASC`
+	pageURL            = "api/v2/pages/%s?expand=body.storage"
+	baseURL            = "https://%s.atlassian.net/wiki"
+)
 
 func NewClient(ctx context.Context, atlassianDomain string, cfg aws.Config) (*Client, error) {
 	authorizationToken, err := authorizationToken(ctx, cfg)
@@ -47,7 +50,7 @@ func NewClient(ctx context.Context, atlassianDomain string, cfg aws.Config) (*Cl
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		baseURL:            fmt.Sprintf("https://%s.atlassian.net/wiki/rest/api", atlassianDomain),
+		baseURL:            fmt.Sprintf(baseURL, atlassianDomain),
 		authorizationToken: authorizationToken,
 		atlassianDomain:    atlassianDomain,
 	}
@@ -111,9 +114,11 @@ func (c *Client) Search(ctx context.Context, from, to time.Time) (*SearchResult,
 }
 
 func (c *Client) GetPage(ctx context.Context, pageID string) (*ConfluencePage, error) {
-	endpoint := c.baseURL + fmt.Sprintf(pageURL, pageID)
+	endpoint := fmt.Sprintf(pageURL, pageID)
+	fmt.Printf("getting page: %s\n", pageID)
 	resp, err := c.makeRequest(ctx, http.MethodGet, endpoint, nil)
 	fmt.Print("returned\n")
+	fmt.Printf("resp %v\n", resp)
 
 	if err != nil {
 		return nil, err
@@ -124,7 +129,8 @@ func (c *Client) GetPage(ctx context.Context, pageID string) (*ConfluencePage, e
 	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
 		return nil, fmt.Errorf("failed to decode page: %w", err)
 	}
-	fmt.Print(resp.)
+	fmt.Print("page:\n")
+	fmt.Println(page.Body)
 
 	return &page, nil
 }

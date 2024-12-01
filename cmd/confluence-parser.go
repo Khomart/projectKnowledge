@@ -41,11 +41,11 @@ func handler(ctx context.Context) error {
 
 	fmt.Println("Results:")
 	for _, result := range results.Results {
+		fmt.Printf("getting page id %s\n", result.ID)
 		page, err := confluenceClient.GetPage(ctx, result.ID)
 		if err != nil {
 			return err
 		}
-		fmt.Print("Retrieved page id %d", page.ID)
 		pages = append(pages, *page)
 		fmt.Printf("Title: %s\n", result.Title)
 		fmt.Println("---")
