@@ -11,8 +11,9 @@ Globals:
       - arm64
     Environment:
       Variables:
-        ATLASSIAN_DOMAIN: https://khomichart.atlassian.net/
+        ATLASSIAN_DOMAIN: khomichart
         SQS_QUEUE_URL: !Ref ConfluenceQueue
+        SECRET_NAME: !Sub '${AWS::StackName}-atlassian-credentials'
 
 Resources:
   ConfluenceParserRole:
@@ -40,6 +41,12 @@ Resources:
                 Action:
                   - sqs:SendMessage
                 Resource: !GetAtt ConfluenceQueue.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-confluence-parser:*'
 
   ConfluenceParser:
     Type: AWS::Serverless::Function

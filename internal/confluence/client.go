@@ -41,8 +41,8 @@ const (
 	baseURL            = "https://%s.atlassian.net/wiki"
 )
 
-func NewClient(ctx context.Context, atlassianDomain string, cfg aws.Config) (*Client, error) {
-	authorizationToken, err := authorizationToken(ctx, cfg)
+func NewClient(ctx context.Context, atlassianDomain string, cfg aws.Config, secretName string) (*Client, error) {
+	authorizationToken, err := authorizationToken(ctx, cfg, secretName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get credentials: %w", err)
 	}
@@ -58,10 +58,9 @@ func NewClient(ctx context.Context, atlassianDomain string, cfg aws.Config) (*Cl
 	return client, nil
 }
 
-func authorizationToken(ctx context.Context, cfg aws.Config) (string, error) {
+func authorizationToken(ctx context.Context, cfg aws.Config, secretName string) (string, error) {
 	svc := secretsmanager.NewFromConfig(cfg)
 
-	secretName := "confluence/api-credentials"
 	result, err := svc.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: &secretName,
 	})

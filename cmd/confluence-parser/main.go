@@ -27,7 +27,11 @@ func handler(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("unable to load SDK config: %w", err)
 	}
-	confluenceClient, err := confluence.NewClient(ctx, atlassianDomain, cfg)
+	secretName := os.Getenv("SECRET_NAME")
+	if atlassianDomain == "" {
+		return fmt.Errorf("SECRET_NAME environment variable is not set")
+	}
+	confluenceClient, err := confluence.NewClient(ctx, atlassianDomain, cfg, secretName)
 	if err != nil {
 		return err
 	}
