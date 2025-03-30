@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"os"
 	"projectKnowledge/internal/confluence"
+	"projectKnowledge/internal/models"
+	"projectKnowledge/pkg/utils"
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/gofrs/uuid"
 )
 
 func handler(ctx context.Context) error {
@@ -33,10 +36,15 @@ func handler(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pages := []confluence.ConfluencePage{}
 	if results.Size == 0 {
 		fmt.Println("No results found.")
 		return nil
+	}
+	// Initialize SQS client
+	sqsClient := sqs.NewFromConfig(cfg)
+	queueURL := os.Getenv("SQS_QUEUE_URL")
+	if queueURL == "" {
+		return fmt.Errorf("SQS_QUEUE_URL environment variable is not set")
 	}
 
 	fmt.Println("Results:")
@@ -46,40 +54,38 @@ func handler(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		pages = append(pages, *page)
+		compressed, err := utils.CompressMessage(page)
+		if err != nil {
+			return err
+		}
+		uuid, err := uuid.NewV4()
+		if err != nil {
+			return err
+		}
+		dataUpdate := models.DataUpdate{
+			Type: models.SourceTypeConfluence,
+			Body: compressed,
+			ID:   uuid.String(),
+		}
+		serialized, err := json.Marshal(dataUpdate)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("serialized: %s\n", serialized)
+
+		// Send message to SQS
+		_, err = sqsClient.SendMessage(ctx, &sqs.SendMessageInput{
+			QueueUrl:    aws.String(queueURL),
+			MessageBody: aws.String(string(serialized)),
+		})
+		if err != nil {
+			return fmt.Errorf("failed to send message to SQS: %w", err)
+		}
+
+		fmt.Printf("Sent page '%s' to SQS\n", result.Title)
 		fmt.Printf("Title: %s\n", result.Title)
 		fmt.Println("---")
 	}
-	// Initialize SQS client
-	sqsClient := sqs.NewFromConfig(cfg)
-	queueURL := os.Getenv("SQS_QUEUE_URL")
-	if queueURL == "" {
-		return fmt.Errorf("SQS_QUEUE_URL environment variable is not set")
-	}
-
-	// Convert page to JSON
-	pagesJSON, err := json.Marshal(pages)
-	if err != nil {
-		return fmt.Errorf("failed to marshal page: %w", err)
-	}
-
-	// Send message to SQS
-	_, err = sqsClient.SendMessage(ctx, &sqs.SendMessageInput{
-		QueueUrl:    aws.String(queueURL),
-		MessageBody: aws.String(string(pagesJSON)),
-	})
-	if err != nil {
-		return fmt.Errorf("failed to send message to SQS: %w", err)
-	}
-	// Changed page titles:
-	titles := ""
-	for i, p := range pages {
-		if i > 0 {
-			titles = titles + ", "
-		}
-		titles = titles + p.Title
-	}
-	fmt.Printf("Sent pages '%s' to SQS\n", titles)
 
 	return nil
 }

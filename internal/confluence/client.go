@@ -159,18 +159,8 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 			values = append(values, fmt.Sprintf("%s=%s", param.key, escapedValue))
 		}
 		req.URL.RawQuery = strings.Join(values, "&")
-		// req.URL.RawQuery = strings.ReplaceAll(req.URL.RawQuery, "%3D", "=")
-
 		fmt.Println("Query that was encoded ", req.URL.RawQuery)
 	}
-	// if params != nil {
-	// 	q := req.URL.Query()
-	// 	for _, param := range params {
-	// 		q.Add(param.key, param.value)
-	// 	}
-	// 	req.URL.RawQuery = q.Encode()
-	// 	fmt.Println("Query that was encoded ", req.URL.RawQuery)
-	// }
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}

@@ -1,0 +1,23 @@
+PUT knowledge_base
+{
+  "settings": {
+    "index": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    }
+  },
+  "mappings": {
+    "properties": {
+      "content": {
+        "type": "text"
+      },
+      "vector": {
+        "type": "knn_vector",
+        "dimension": 1536
+      },
+      "metadata": {
+        "type": "object"
+      }
+    }
+  }
+}
