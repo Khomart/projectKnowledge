@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Confluence Parser Lambda Function
+Description: Confluence Parser and Embedding Generator Lambda Functions
 
 Globals:
   Function:
@@ -64,6 +64,57 @@ Resources:
             Description: 'Schedule to run confluence parser every 8 hours'
             Enabled: true
 
+  EmbeddingGeneratorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: EmbeddingGeneratorPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt ConfluenceQueue.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt EmbeddingQueue.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-embedding-generator:*'
+
+  EmbeddingGenerator:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-embedding-generator'
+      Handler: bootstrap
+      CodeUri: .
+      Role: !GetAtt EmbeddingGeneratorRole.Arn
+      Environment:
+        Variables:
+          EMBEDDING_QUEUE_URL: !Ref EmbeddingQueue
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ConfluenceQueue.Arn
+            BatchSize: 1
+
   ConfluenceQueue:
     Type: AWS::SQS::Queue
     Properties:
@@ -81,6 +132,23 @@ Resources:
       VisibilityTimeout: 300
       MessageRetentionPeriod: 1209600  # 14 days
 
+  EmbeddingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-embedding-queue'
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 1209600  # 14 days
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt EmbeddingDLQ.Arn
+        maxReceiveCount: 3
+
+  EmbeddingDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-embedding-dlq'
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 1209600  # 14 days
+
 Outputs:
   ConfluenceParserFunction:
     Description: "Confluence Parser Lambda Function ARN"
@@ -88,3 +156,9 @@ Outputs:
   ConfluenceQueueURL:
     Description: "URL of the Confluence Queue"
     Value: !Ref ConfluenceQueue
+  EmbeddingGeneratorFunction:
+    Description: "Embedding Generator Lambda Function ARN"
+    Value: !GetAtt EmbeddingGenerator.Arn
+  EmbeddingQueueURL:
+    Description: "URL of the Embedding Queue"
+    Value: !Ref EmbeddingQueue
