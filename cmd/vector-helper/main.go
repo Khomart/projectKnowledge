@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"log"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -26,5 +26,5 @@ func main() {
 	vector := generateRandomVector(vectorSize)
 
 	// Print the generated vector
-	fmt.Println(strings.Join(vector, ", "))
+	log.Println(strings.Join(vector, ", "))
 }

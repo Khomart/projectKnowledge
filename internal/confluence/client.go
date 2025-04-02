@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -84,29 +85,23 @@ func authorizationToken(ctx context.Context, cfg aws.Config, secretName string) 
 
 func (c *Client) Search(ctx context.Context, from, to time.Time) (*SearchResult, error) {
 	cqlParameter := fmt.Sprintf(cqlParameterString, from.Format("2006-01-02 15:04"), to.Format("2006-01-02 15:04"))
-	fmt.Printf("query after formatting: %s\n", cqlParameter)
+	log.Printf("Executing Confluence search with CQL query: %s", cqlParameter)
 
 	resp, err := c.makeRequest(ctx, http.MethodGet, searchURLString, nil, queryParam{"cql", cqlParameter})
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	fmt.Printf("Response: %v\n", resp)
+	log.Printf("Received search response with status: %s", resp.Status)
 
 	var searchResults SearchResult
 	if err := json.NewDecoder(resp.Body).Decode(&searchResults); err != nil {
 		return nil, fmt.Errorf("failed to decode search results: %w", err)
 	}
-	fmt.Printf("searchResults size: %v\n", searchResults.Size)
+	log.Printf("Found %d search results", searchResults.Size)
 	for _, result := range searchResults.Results {
-		fmt.Printf("result: %v\n", result)
-		fmt.Printf("ID: %s\n", result.ID)
-		fmt.Printf("Title: %s\n", result.Title)
-		fmt.Printf("Type: %s\n", result.Type)
-		fmt.Printf("Status: %s\n", result.Status)
-
-		fmt.Printf("--------------------\n")
-
+		log.Printf("Search result: ID=%s, Title=%s, Type=%s, Status=%s",
+			result.ID, result.Title, result.Type, result.Status)
 	}
 
 	return &searchResults, nil
@@ -114,22 +109,21 @@ func (c *Client) Search(ctx context.Context, from, to time.Time) (*SearchResult,
 
 func (c *Client) GetPage(ctx context.Context, pageID string) (*ConfluencePage, error) {
 	endpoint := fmt.Sprintf(pageURL, pageID)
-	fmt.Printf("getting page: %s\n", pageID)
-	resp, err := c.makeRequest(ctx, http.MethodGet, endpoint, nil)
-	fmt.Print("returned\n")
-	fmt.Printf("resp %v\n", resp)
+	log.Printf("Fetching Confluence page with ID: %s", pageID)
 
+	resp, err := c.makeRequest(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	log.Printf("Received page response with status: %s", resp.Status)
 
 	var page ConfluencePage
 	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
 		return nil, fmt.Errorf("failed to decode page: %w", err)
 	}
-	fmt.Print("page:\n")
-	fmt.Println(page.Body)
+	log.Printf("Successfully retrieved page: %s", page.Title)
+	log.Printf("Page body: %v", page.Body)
 
 	return &page, nil
 }
@@ -158,7 +152,7 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 			values = append(values, fmt.Sprintf("%s=%s", param.key, escapedValue))
 		}
 		req.URL.RawQuery = strings.Join(values, "&")
-		fmt.Println("Query that was encoded ", req.URL.RawQuery)
+		log.Printf("Making request with encoded query: %s", req.URL.RawQuery)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)

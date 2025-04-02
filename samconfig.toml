@@ -8,3 +8,18 @@ confirm_changeset = true
 capabilities = "CAPABILITY_IAM"
 disable_rollback = true
 image_repositories = []
+
+[default]
+[default.build]
+[default.build.parameters]
+use_container = false
+cached = false
+parallel = true
+
+[default.build.parameters.ConfluenceParser]
+build_dir = ".aws-sam/build/ConfluenceParser"
+build_env_vars = { GOOS = "linux", GOARCH = "arm64" }
+
+[default.build.parameters.EmbeddingGenerator]
+build_dir = ".aws-sam/build/EmbeddingGenerator"
+build_env_vars = { GOOS = "linux", GOARCH = "arm64" }

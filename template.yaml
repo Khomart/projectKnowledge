@@ -2,6 +2,11 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: Confluence Parser and Embedding Generator Lambda Functions
 
+# Parameters:
+ #  OpenSearchDomainName:
+   #  Type: String
+    # Description: Name of the existing OpenSearch domain
+
 Globals:
   Function:
     Timeout: 300
@@ -9,11 +14,6 @@ Globals:
     Runtime: provided.al2023
     Architectures:
       - arm64
-    Environment:
-      Variables:
-        ATLASSIAN_DOMAIN: khomichart
-        SQS_QUEUE_URL: !Ref ConfluenceQueue
-        SECRET_NAME: !Sub '${AWS::StackName}-atlassian-credentials'
 
 Resources:
   ConfluenceParserRole:
@@ -50,11 +50,19 @@ Resources:
 
   ConfluenceParser:
     Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
     Properties:
       FunctionName: !Sub '${AWS::StackName}-confluence-parser'
+      Runtime: provided.al2
       Handler: bootstrap
-      CodeUri: .
+      CodeUri: cmd/confluence-parser
       Role: !GetAtt ConfluenceParserRole.Arn
+      Environment:
+        Variables:
+          ATLASSIAN_DOMAIN: khomichart
+          SQS_QUEUE_URL: !Ref ConfluenceQueue
+          SECRET_NAME: !Sub '${AWS::StackName}-atlassian-credentials'
       Events:
         Schedule:
           Type: Schedule
@@ -100,14 +108,18 @@ Resources:
 
   EmbeddingGenerator:
     Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
     Properties:
       FunctionName: !Sub '${AWS::StackName}-embedding-generator'
+      Runtime: provided.al2
       Handler: bootstrap
-      CodeUri: .
+      CodeUri: cmd/embedding-generator
       Role: !GetAtt EmbeddingGeneratorRole.Arn
       Environment:
         Variables:
           EMBEDDING_QUEUE_URL: !Ref EmbeddingQueue
+          OPENSEARCH_DOMAIN: https://search-vectordomain-idpqrnqkwzdb5rhi7h4ldemvy4.us-east-1.es.amazonaws.com/
       Events:
         SQSEvent:
           Type: SQS

@@ -18,15 +18,18 @@ var embeddingGenerator *embeddinggenerator.EmbeddingGenerator
 var sqsClient *awsimplementation.SQSClient
 
 func init() {
+	// Set log flags to include file and line information
+	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
+
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
 		log.Printf("Failed to load config: %s", err.Error())
 		panic(err)
 	}
-	queueURL := os.Getenv("SQS_QUEUE_URL")
+	queueURL := os.Getenv("EMBEDDING_QUEUE_URL")
 	if queueURL == "" {
-		log.Printf("SQS_QUEUE_URL is not set")
-		panic(fmt.Errorf("SQS_QUEUE_URL is not set"))
+		log.Printf("EMBEDDING_QUEUE_URL is not set")
+		panic(fmt.Errorf("EMBEDDING_QUEUE_URL is not set"))
 	}
 	opensearchDomain := os.Getenv("OPENSEARCH_DOMAIN")
 	if opensearchDomain == "" {
@@ -34,7 +37,7 @@ func init() {
 		panic(fmt.Errorf("OPENSEARCH_DOMAIN is not set"))
 	}
 
-	eg, err := embeddinggenerator.NewEmbeddingGenerator(cfg, queueURL, opensearchDomain)
+	eg, err := embeddinggenerator.NewEmbeddingGenerator(cfg, opensearchDomain)
 	if err != nil {
 		log.Printf("Failed to create knowledge builder: %s", err.Error())
 		panic(err)
@@ -45,7 +48,7 @@ func init() {
 
 func handler(ctx context.Context, sqsEvent events.SQSEvent) error {
 	log.Println("Start")
-	log.Printf("found %d records updated", len(sqsEvent.Records))
+	log.Printf("Found %d records updated", len(sqsEvent.Records))
 	for _, record := range sqsEvent.Records {
 		id, err := embeddingGenerator.ProcessConfluenceUpdate(ctx, record.Body)
 		if err != nil {
@@ -57,6 +60,7 @@ func handler(ctx context.Context, sqsEvent events.SQSEvent) error {
 	}
 	return nil
 }
+
 func main() {
 	lambda.Start(handler)
 }

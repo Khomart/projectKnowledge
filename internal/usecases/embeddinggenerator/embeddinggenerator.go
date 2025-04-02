@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"projectKnowledge/internal/confluence"
+	"projectKnowledge/internal/models"
 	"projectKnowledge/pkg/utils"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
@@ -37,9 +40,9 @@ type ContentMessage struct {
 }
 
 type Payload struct {
-	Title    string                 `json:"title"`
-	Content  string                 `json:"content"`
-	Metadata map[string]interface{} `json:"metadata"`
+	Title    string         `json:"title"`
+	Content  string         `json:"content"`
+	Metadata map[string]any `json:"metadata"`
 }
 
 type EmbeddingGenerator struct {
@@ -47,7 +50,7 @@ type EmbeddingGenerator struct {
 	openSearchClient *opensearch.Client
 }
 
-func NewEmbeddingGenerator(cfg aws.Config, queueURL string, opensearchDomain string) (*EmbeddingGenerator, error) {
+func NewEmbeddingGenerator(cfg aws.Config, opensearchDomain string) (*EmbeddingGenerator, error) {
 	signer, err := requestsigner.NewSignerWithService(cfg, "es")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create signer: %w", err)
@@ -66,37 +69,53 @@ func NewEmbeddingGenerator(cfg aws.Config, queueURL string, opensearchDomain str
 }
 
 func (eg *EmbeddingGenerator) ProcessConfluenceUpdate(ctx context.Context, data string) (string, error) {
-	decompressed, err := utils.DecompressMessage(data)
+	log.Printf("Processing confluence update: %s", data)
+	var du models.DataUpdate
+	err := json.Unmarshal([]byte(data), &du)
+	if err != nil {
+		log.Printf("Failed to unmarshal data update: %s", err.Error())
+		return "", err
+	}
+	log.Printf("Decomposed data: %v", du)
+	decompressed, err := utils.DecompressMessage(du.Body)
 	if err != nil {
 		log.Printf("Failed to decompress message: %s", err.Error())
 		return "", err
 	}
-	log.Printf("Decompressed page title: %s", decompressed)
+	log.Printf("Decompressed page: %s", string(decompressed))
 	embedding, err := eg.generateEmbedding(ctx, decompressed)
 	if err != nil {
 		return "", fmt.Errorf("generate new embedding: %w", err)
 	}
+	log.Printf("Generated embedding: %v", embedding)
 
 	// Parse the decompressed data to get metadata
-	var contentMessage ContentMessage
-	if err := json.Unmarshal([]byte(decompressed), &contentMessage); err != nil {
+	// TODO: This is a temporary solution to get the metadata
+	// TODO: We need to get the metadata from the source based on the type of the content
+	var confluencePage confluence.ConfluencePage
+	if err := json.Unmarshal([]byte(decompressed), &confluencePage); err != nil {
 		return "", fmt.Errorf("failed to unmarshal content message: %w", err)
+	}
+	metadata := map[string]any{
+		"author": confluencePage.AuthorID,
 	}
 
 	// Store the embedding in OpenSearch
-	id, err := eg.storeEmbedding(ctx, contentMessage.Payload.Content, embedding, contentMessage.Payload.Metadata)
+	id, err := eg.storeEmbedding(ctx, string(decompressed), embedding, metadata)
 	if err != nil {
 		return "", fmt.Errorf("store embedding: %w", err)
 	}
+	log.Printf("Stored embedding in OpenSearch with id %s", id)
 
 	return id, nil
 }
 
-func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string, vector []float32, metadata map[string]interface{}) (string, error) {
-	document := map[string]any{
-		"content":  content,
-		"vector":   vector,
-		"metadata": metadata,
+func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string, vector []float32, metadata map[string]any) (string, error) {
+	document := models.OpenSearchEntry{
+		Content:   content,
+		Vector:    vector,
+		Metadata:  metadata,
+		Timestamp: time.Now(),
 	}
 
 	documentJSON, err := json.Marshal(document)
@@ -134,9 +153,20 @@ func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string
 }
 
 func (kb *EmbeddingGenerator) generateEmbedding(ctx context.Context, text []byte) ([]float32, error) {
+	requestBody := struct {
+		InputText string `json:"inputText"`
+	}{
+		InputText: string(text),
+	}
+
+	jsonBody, err := json.Marshal(requestBody)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request body: %w", err)
+	}
+
 	input := &bedrockruntime.InvokeModelInput{
 		ModelId: aws.String("amazon.titan-embed-text-v1"),
-		Body:    fmt.Appendf(nil, `{"inputText": "%s"}`, text),
+		Body:    jsonBody,
 	}
 
 	resp, err := kb.bedrockClient.InvokeModel(ctx, input)
@@ -149,7 +179,6 @@ func (kb *EmbeddingGenerator) generateEmbedding(ctx context.Context, text []byte
 	}
 	err = json.Unmarshal(resp.Body, &result)
 	return result.Embedding, err
-
 }
 
 // OS index

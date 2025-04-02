@@ -19,6 +19,7 @@ This Lambda function processes content from Confluence and generates embeddings 
 ## Environment Variables
 
 - `EMBEDDING_QUEUE_URL`: URL of the queue to send embedding IDs to
+- `OPENSEARCH_DOMAIN`: OpenSearch domain endpoint for storing embeddings
 
 ## IAM Permissions
 

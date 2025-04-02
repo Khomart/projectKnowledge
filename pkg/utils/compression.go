@@ -37,7 +37,7 @@ func DecompressMessageToType[T any](compressedData string, dataType T) (T, error
 	return dataType, err
 }
 
-func CompressMessage(data interface{}) (string, error) {
+func CompressMessage(data any) (string, error) {
 	// Convert to JSON bytes
 	jsonData, err := json.Marshal(data)
 	if err != nil {

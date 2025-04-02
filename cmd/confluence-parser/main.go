@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"projectKnowledge/internal/awsimplementation"
 	"projectKnowledge/internal/confluence"
@@ -20,6 +21,9 @@ var confluenceClient *confluence.Client
 var sqsClient *awsimplementation.SQSClient
 
 func init() {
+	// Set log flags to include file and line information
+	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
+
 	ctx := context.Background()
 	atlassianDomain := os.Getenv("ATLASSIAN_DOMAIN")
 	if atlassianDomain == "" {
@@ -46,20 +50,20 @@ func init() {
 }
 
 func handler(ctx context.Context) error {
-	fmt.Println("Started")
+	log.Println("Started")
 	now := time.Now()
 	results, err := confluenceClient.Search(ctx, now.Add(-8*time.Hour), now)
 	if err != nil {
 		return err
 	}
 	if results.Size == 0 {
-		fmt.Println("No results found.")
+		log.Println("No results found.")
 		return nil
 	}
 
-	fmt.Println("Results:")
+	log.Println("Results:")
 	for _, result := range results.Results {
-		fmt.Printf("getting page id %s\n", result.ID)
+		log.Printf("Getting page ID: %s", result.ID)
 		page, err := confluenceClient.GetPage(ctx, result.ID)
 		if err != nil {
 			return err
@@ -81,7 +85,7 @@ func handler(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("serialized: %s\n", serialized)
+		log.Printf("Serialized data: %s", serialized)
 
 		// Send message to SQS
 		err = sqsClient.SendMessage(ctx, string(serialized))
@@ -89,9 +93,9 @@ func handler(ctx context.Context) error {
 			return fmt.Errorf("failed to send message to SQS: %w", err)
 		}
 
-		fmt.Printf("Sent page '%s' to SQS\n", result.Title)
-		fmt.Printf("Title: %s\n", result.Title)
-		fmt.Println("---")
+		log.Printf("Sent page '%s' to SQS", result.Title)
+		log.Printf("Title: %s", result.Title)
+		log.Println("---")
 	}
 
 	return nil
