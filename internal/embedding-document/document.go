@@ -7,31 +7,27 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"projectKnowledge/internal/models"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	opensearch "github.com/opensearch-project/opensearch-go/v2"
 	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
-	requestsigner "github.com/opensearch-project/opensearch-go/v2/signer/awsv2"
 )
 
-type EmbeddingDocument struct {
-	Client *opensearch.Client
+// OpenSearchClient abstracts the OpenSearch index operation for testability.
+// It is implemented by the real OpenSearch client and can be mocked in tests.
+type OpenSearchClient interface {
+	Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error)
+	Perform(*http.Request) (*http.Response, error)
 }
 
-func NewOpenSearch(cfg aws.Config, opensearchDomain string) (*EmbeddingDocument, error) {
-	signer, err := requestsigner.NewSignerWithService(cfg, "es")
-	if err != nil {
-		return nil, fmt.Errorf("failed to create signer: %w", err)
-	}
-	osClient, err := opensearch.NewClient(opensearch.Config{
-		Addresses: []string{opensearchDomain},
-		Signer:    signer,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create OpenSearch client: %w", err)
-	}
-	return &EmbeddingDocument{Client: osClient}, nil
+// EmbeddingDocument provides methods to interact with OpenSearch for document storage and retrieval.
+type EmbeddingDocument struct {
+	Client OpenSearchClient
+}
+
+// NewEmbeddingDocument constructs an EmbeddingDocument with an injected OpenSearch client.
+func NewEmbeddingDocument(osClient OpenSearchClient) *EmbeddingDocument {
+	return &EmbeddingDocument{Client: osClient}
 }
 
 func (ed *EmbeddingDocument) GetDocument(ctx context.Context, id string) (*models.Document, error) {
@@ -50,6 +46,30 @@ func (ed *EmbeddingDocument) GetDocument(ctx context.Context, id string) (*model
 		return nil, fmt.Errorf("failed to decode document response: %w", err)
 	}
 	return &document, nil
+}
+
+func (ed *EmbeddingDocument) UpdateDocument(ctx context.Context, id string, updateBody map[string]interface{}) error {
+
+	// Marshal the update body to JSON
+	updateJSON, err := json.Marshal(updateBody)
+	if err != nil {
+		return fmt.Errorf("failed to marshal update body: %w", err)
+	}
+
+	// Create and execute the update request
+	updateReq := &opensearchapi.UpdateRequest{
+		Index:      "knowledge_base",
+		DocumentID: id,
+		Body:       bytes.NewReader(updateJSON),
+	}
+
+	resp, err := updateReq.Do(ctx, ed.Client)
+	if err != nil {
+		return fmt.Errorf("failed to update document in OpenSearch: %w", err)
+	}
+	defer resp.Body.Close()
+
+	return nil
 }
 
 func (ed *EmbeddingDocument) SearchSimilar(ctx context.Context, vector []float32, threshold float32) ([]models.DocumentVector, error) {
@@ -149,4 +169,34 @@ func (ed *EmbeddingDocument) SearchSimilar(ctx context.Context, vector []float32
 
 	log.Printf("Completed findSimilarDocuments. Found %d documents meeting threshold", len(results))
 	return results, nil
+}
+
+func (ed *EmbeddingDocument) IndexDocument(ctx context.Context, document models.OpenSearchEntry) (string, error) {
+	documentJSON, err := json.Marshal(document)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal document: %w", err)
+	}
+	indexReq := &opensearchapi.IndexRequest{
+		Index: "knowledge_base",
+		Body:  bytes.NewReader(documentJSON),
+	}
+	resp, err := indexReq.Do(ctx, ed.Client)
+	if err != nil {
+		return "", fmt.Errorf("failed to index document: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.IsError() {
+		var result map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			return "", fmt.Errorf("failed to decode error response: %w", err)
+		}
+		return "", fmt.Errorf("OpenSearch error: %v", result)
+	}
+	var result struct {
+		ID string `json:"_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("failed to decode response: %w", err)
+	}
+	return result.ID, nil
 }

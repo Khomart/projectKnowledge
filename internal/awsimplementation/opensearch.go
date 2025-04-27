@@ -3,8 +3,7 @@ package awsimplementation
 import (
 	"context"
 	"fmt"
-
-	"projectKnowledge/internal/usecases/embeddinggenerator"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	opensearch "github.com/opensearch-project/opensearch-go/v2"
@@ -19,7 +18,7 @@ type OpenSearchClientWrapper struct {
 
 // NewOpenSearchClientWrapper constructs an OpenSearchClientWrapper as embeddinggenerator.OpenSearchClient.
 // It creates the signer and OpenSearch client internally.
-func NewOpenSearchClientWrapper(cfg aws.Config, opensearchDomain string) (embeddinggenerator.OpenSearchClient, error) {
+func NewOpenSearchClientWrapper(cfg aws.Config, opensearchDomain string) (*OpenSearchClientWrapper, error) {
 	signer, err := requestsigner.NewSignerWithService(cfg, "es")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OpenSearch signer: %w", err)
@@ -36,4 +35,8 @@ func NewOpenSearchClientWrapper(cfg aws.Config, opensearchDomain string) (embedd
 
 func (w *OpenSearchClientWrapper) Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error) {
 	return req.Do(ctx, w.client)
+}
+
+func (w *OpenSearchClientWrapper) Perform(req *http.Request) (*http.Response, error) {
+	return w.client.Perform(req)
 }

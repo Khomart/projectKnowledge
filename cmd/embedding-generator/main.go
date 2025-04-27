@@ -4,13 +4,12 @@ import (
 	"context"
 	"log"
 	"projectKnowledge/internal/awsimplementation"
+	embeddingdocument "projectKnowledge/internal/embedding-document"
 	"projectKnowledge/internal/usecases/embeddinggenerator"
 	"projectKnowledge/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	opensearch "github.com/opensearch-project/opensearch-go/v2"
-	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
@@ -18,16 +17,6 @@ import (
 
 var embeddingGenerator *embeddinggenerator.EmbeddingGenerator
 var sqsClient *awsimplementation.SQSClient
-
-// openSearchClientWrapper implements the embeddinggenerator.OpenSearchClient interface
-// by wrapping an *opensearch.Client.
-type openSearchClientWrapper struct {
-	client *opensearch.Client
-}
-
-func (w *openSearchClientWrapper) Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error) {
-	return req.Do(ctx, w.client)
-}
 
 func init() {
 	// Set log flags to include file and line information
@@ -48,10 +37,12 @@ func init() {
 		log.Printf("Failed to create OpenSearch client: %s", err.Error())
 		panic(err)
 	}
+	// Inject the OpenSearch client as an interface
+	embeddingDocument := embeddingdocument.NewEmbeddingDocument(osWrapper)
 
 	bedrockClient := bedrockruntime.NewFromConfig(cfg)
 
-	embeddingGenerator = embeddinggenerator.NewEmbeddingGenerator(bedrockClient, osWrapper, sqsClient)
+	embeddingGenerator = embeddinggenerator.NewEmbeddingGenerator(bedrockClient, embeddingDocument, sqsClient)
 }
 
 func handler(ctx context.Context, sqsEvent events.SQSEvent) error {

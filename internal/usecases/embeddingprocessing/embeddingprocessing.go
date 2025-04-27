@@ -1,49 +1,40 @@
 package embeddingprocessing
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
-	embeddingdocument "projectKnowledge/internal/embedding-document"
 	"projectKnowledge/internal/models"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	opensearch "github.com/opensearch-project/opensearch-go/v2"
-	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
-	requestsigner "github.com/opensearch-project/opensearch-go/v2/signer/awsv2"
 )
 
-type EmbeddingProcessor struct {
-	bedrockClient     *bedrockruntime.Client
-	openSearchClient  *opensearch.Client
-	embeddingDocument *embeddingdocument.EmbeddingDocument
+// BedrockClient abstracts the Bedrock model invocation for testability.
+type BedrockClient interface {
+	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
 }
 
-func NewEmbeddingProcessor(cfg aws.Config, opensearchDomain string) (*EmbeddingProcessor, error) {
-	signer, err := requestsigner.NewSignerWithService(cfg, "es")
-	if err != nil {
-		return nil, err
-	}
-	osClient, err := opensearch.NewClient(opensearch.Config{
-		Addresses: []string{opensearchDomain},
-		Signer:    signer,
-	})
-	if err != nil {
-		return nil, err
-	}
-	embeddingDocument, err := embeddingdocument.NewOpenSearch(cfg, opensearchDomain)
-	if err != nil {
-		return nil, err
-	}
+type EmbeddingDocument interface {
+	GetDocument(ctx context.Context, id string) (*models.Document, error)
+	UpdateDocument(ctx context.Context, id string, updateBody map[string]interface{}) error
+	SearchSimilar(ctx context.Context, vector []float32, threshold float32) ([]models.DocumentVector, error)
+}
+
+// EmbeddingProcessor handles gap analysis and embedding processing for documents.
+type EmbeddingProcessor struct {
+	bedrockClient     BedrockClient
+	embeddingDocument EmbeddingDocument
+}
+
+// NewEmbeddingProcessor constructs a new EmbeddingProcessor with all dependencies injected.
+func NewEmbeddingProcessor(bedrockClient BedrockClient, embeddingDocument EmbeddingDocument) *EmbeddingProcessor {
 	return &EmbeddingProcessor{
-		bedrockClient:     bedrockruntime.NewFromConfig(cfg),
-		openSearchClient:  osClient,
+		bedrockClient:     bedrockClient,
 		embeddingDocument: embeddingDocument,
-	}, nil
+	}
 }
 
 func (ep *EmbeddingProcessor) analyzeGaps(ctx context.Context, originalDoc *models.Document, relatedDocs []models.DocumentVector) (*models.GapAnalysis, error) {
@@ -140,22 +131,10 @@ Format the response as a JSON object with two arrays:
 func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) error {
 	log.Printf("Starting to process update for document ID: %s", id)
 
-	// Fetch the document from OpenSearch
-	getReq := &opensearchapi.GetRequest{
-		Index:      "knowledge_base",
-		DocumentID: id,
-	}
-
 	log.Printf("Fetching document from OpenSearch with ID: %s", id)
-	resp, err := getReq.Do(ctx, ep.openSearchClient)
+	document, err := ep.embeddingDocument.GetDocument(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to get document from OpenSearch: %w", err)
-	}
-	defer resp.Body.Close()
-
-	var document models.Document
-	if err := json.NewDecoder(resp.Body).Decode(&document); err != nil {
-		return fmt.Errorf("failed to decode document response: %w", err)
 	}
 
 	log.Printf("Successfully retrieved document: ID=%s, Content length=%d, Vector length=%d",
@@ -178,7 +157,7 @@ func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) erro
 
 	// Analyze the documents and identify gaps
 	log.Printf("Starting gap analysis for document %s", id)
-	analysis, err := ep.analyzeGaps(ctx, &document, relatedDocs)
+	analysis, err := ep.analyzeGaps(ctx, document, relatedDocs)
 	if err != nil {
 		return fmt.Errorf("analyze gaps: %w", err)
 	}
@@ -195,24 +174,10 @@ func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) erro
 		},
 	}
 
-	// Marshal the update body to JSON
-	updateJSON, err := json.Marshal(updateBody)
+	err = ep.embeddingDocument.UpdateDocument(ctx, id, updateBody)
 	if err != nil {
-		return fmt.Errorf("failed to marshal update body: %w", err)
+		return fmt.Errorf("update document: %w", err)
 	}
-
-	// Create and execute the update request
-	updateReq := &opensearchapi.UpdateRequest{
-		Index:      "knowledge_base",
-		DocumentID: id,
-		Body:       bytes.NewReader(updateJSON),
-	}
-
-	resp, err = updateReq.Do(ctx, ep.openSearchClient)
-	if err != nil {
-		return fmt.Errorf("failed to update document in OpenSearch: %w", err)
-	}
-	defer resp.Body.Close()
 
 	return nil
 }

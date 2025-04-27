@@ -3,7 +3,6 @@
 package embeddinggenerator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
 )
 
 // SQSClient is an interface for sending messages to SQS (for testability).
@@ -29,25 +27,24 @@ type BedrockClient interface {
 	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
 }
 
-// OpenSearchClient abstracts the OpenSearch index operation for testability.
-type OpenSearchClient interface {
-	Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error)
+type EmbeddingDocument interface {
+	IndexDocument(ctx context.Context, document models.OpenSearchEntry) (string, error)
 }
 
 // EmbeddingGenerator handles the business logic for processing Confluence updates,
 // generating embeddings, storing them in OpenSearch, and sending results to SQS.
 type EmbeddingGenerator struct {
-	bedrockClient    BedrockClient
-	openSearchClient OpenSearchClient
-	sqsClient        SQSClient
+	bedrockClient     BedrockClient
+	embeddingDocument EmbeddingDocument
+	sqsClient         SQSClient
 }
 
 // NewEmbeddingGenerator constructs a new EmbeddingGenerator with all dependencies injected.
-func NewEmbeddingGenerator(bedrockClient BedrockClient, openSearchClient OpenSearchClient, sqsClient SQSClient) *EmbeddingGenerator {
+func NewEmbeddingGenerator(bedrockClient BedrockClient, embeddingDocument EmbeddingDocument, sqsClient SQSClient) *EmbeddingGenerator {
 	return &EmbeddingGenerator{
-		bedrockClient:    bedrockClient,
-		openSearchClient: openSearchClient,
-		sqsClient:        sqsClient,
+		bedrockClient:     bedrockClient,
+		embeddingDocument: embeddingDocument,
+		sqsClient:         sqsClient,
 	}
 }
 
@@ -142,33 +139,11 @@ func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string
 		Metadata:  metadata,
 		Timestamp: time.Now(),
 	}
-	documentJSON, err := json.Marshal(document)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal document: %w", err)
-	}
-	indexReq := &opensearchapi.IndexRequest{
-		Index: "knowledge_base",
-		Body:  bytes.NewReader(documentJSON),
-	}
-	resp, err := eg.openSearchClient.Do(ctx, indexReq)
+	id, err := eg.embeddingDocument.IndexDocument(ctx, document)
 	if err != nil {
 		return "", fmt.Errorf("failed to index document: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.IsError() {
-		var result map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-			return "", fmt.Errorf("failed to decode error response: %w", err)
-		}
-		return "", fmt.Errorf("OpenSearch error: %v", result)
-	}
-	var result struct {
-		ID string `json:"_id"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("failed to decode response: %w", err)
-	}
-	return result.ID, nil
+	return id, nil
 }
 
 // generateEmbedding generates an embedding for the given text using Bedrock.

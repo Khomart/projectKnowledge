@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"os"
+	"projectKnowledge/internal/awsimplementation"
+	embeddingdocument "projectKnowledge/internal/embedding-document"
 	"projectKnowledge/internal/models"
 	"projectKnowledge/internal/usecases/embeddingprocessing"
+	"projectKnowledge/pkg/utils"
+
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
@@ -17,6 +21,7 @@ import (
 var embeddingProcessor *embeddingprocessing.EmbeddingProcessor
 
 func init() {
+	// Set log flags to include file and line information
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
 
 	ctx := context.Background()
@@ -25,14 +30,17 @@ func init() {
 	if err != nil {
 		panic(fmt.Errorf("unable to load SDK config: %w", err))
 	}
-	opensearchDomain := os.Getenv("OPENSEARCH_DOMAIN")
-	if opensearchDomain == "" {
-		panic(fmt.Errorf("OPENSEARCH_DOMAIN is not set"))
-	}
-	embeddingProcessor, err = embeddingprocessing.NewEmbeddingProcessor(cfg, opensearchDomain)
+	opensearchDomain := utils.MustGetenv("OPENSEARCH_DOMAIN")
+	osWrapper, err := awsimplementation.NewOpenSearchClientWrapper(cfg, opensearchDomain)
 	if err != nil {
-		panic(fmt.Errorf("failed to initialize embedding processor: %w", err))
+		panic(fmt.Errorf("failed to initialize OpenSearch client: %w", err))
 	}
+	// Inject the OpenSearch client as an interface
+	embeddingDocument := embeddingdocument.NewEmbeddingDocument(osWrapper)
+
+	bedrockClient := bedrockruntime.NewFromConfig(cfg)
+
+	embeddingProcessor = embeddingprocessing.NewEmbeddingProcessor(bedrockClient, embeddingDocument)
 }
 
 func handleRequest(ctx context.Context, sqsEvent events.SQSEvent) error {
