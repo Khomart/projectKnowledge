@@ -2,105 +2,84 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"projectKnowledge/internal/awsimplementation"
 	"projectKnowledge/internal/confluence"
-	"projectKnowledge/internal/models"
 	"projectKnowledge/pkg/utils"
+	"strconv"
 	"time"
+
+	"projectKnowledge/internal/usecases/confluenceprocessing"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/gofrs/uuid"
 )
 
+// Time window for Confluence search (configurable)
+var confluenceSearchWindow time.Duration
 var confluenceClient *confluence.Client
 var sqsClient *awsimplementation.SQSClient
+var confluenceProcessor confluenceprocessing.ConfluenceProcessor
 
 func init() {
 	// Set log flags to include file and line information
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
-
 	ctx := context.Background()
-	atlassianDomain := os.Getenv("ATLASSIAN_DOMAIN")
-	if atlassianDomain == "" {
-		panic(fmt.Errorf("ATLASSIAN_DOMAIN environment variable is not set"))
+	confluenceClient, sqsClient = initClients(ctx)
+	confluenceProcessor = confluenceprocessing.NewConfluenceProcessor(confluenceClient, sqsClient)
+}
+
+// initClients initializes the Confluence and SQS clients.
+func initClients(ctx context.Context) (*confluence.Client, *awsimplementation.SQSClient) {
+	atlassianDomain := utils.MustGetenv("ATLASSIAN_DOMAIN")
+	secretName := utils.MustGetenv("SECRET_NAME")
+	queueURL := utils.MustGetenv("SQS_QUEUE_URL")
+	confluenceSearchWindowHoursEnv := os.Getenv("CONFLUENCE_SEARCH_WINDOW_HOURS")
+	if confluenceSearchWindowHoursEnv != "" {
+		parseHours, err := strconv.Atoi(confluenceSearchWindowHoursEnv)
+		if err != nil {
+			log.Fatalf("failed to parse CONFLUENCE_SEARCH_WINDOW_HOURS: %v", err)
+		}
+		confluenceSearchWindow = time.Duration(parseHours) * time.Hour
+	} else {
+		confluenceSearchWindow = 8 * time.Hour
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
-		panic(fmt.Errorf("unable to load SDK config: %w", err))
-	}
-	secretName := os.Getenv("SECRET_NAME")
-	if atlassianDomain == "" {
-		panic(fmt.Errorf("SECRET_NAME environment variable is not set"))
+		log.Fatalf("unable to load SDK config: %v", err)
 	}
 	cc, err := confluence.NewClient(ctx, atlassianDomain, cfg, secretName)
 	if err != nil {
-		panic(err)
+		log.Fatalf("failed to create confluence client: %v", err)
 	}
-	confluenceClient = cc
-	queueURL := os.Getenv("SQS_QUEUE_URL")
-	if queueURL == "" {
-		panic(fmt.Errorf("SQS_QUEUE_URL environment variable is not set"))
-	}
-	sqsClient = awsimplementation.NewSQSClient(cfg, queueURL)
+	sqsClient := awsimplementation.NewSQSClient(cfg, queueURL)
+	return cc, sqsClient
 }
 
+// handler is the Lambda entry point.
 func handler(ctx context.Context) error {
 	log.Println("Started")
 	now := time.Now()
-	results, err := confluenceClient.Search(ctx, now.Add(-8*time.Hour), now)
+	results, err := confluenceClient.Search(ctx, now.Add(-confluenceSearchWindow), now)
 	if err != nil {
-		return err
+		return fmt.Errorf("confluence search failed: %w", err)
 	}
 	if results.Size == 0 {
 		log.Println("No results found.")
 		return nil
 	}
-
 	log.Println("Results:")
 	for _, result := range results.Results {
-		log.Printf("Getting page ID: %s", result.ID)
-		page, err := confluenceClient.GetPage(ctx, result.ID)
-		if err != nil {
+		if err := confluenceProcessor.ProcessResult(ctx, result); err != nil {
 			return err
 		}
-		compressed, err := utils.CompressMessage(page)
-		if err != nil {
-			return err
-		}
-		uuid, err := uuid.NewV4()
-		if err != nil {
-			return err
-		}
-		dataUpdate := models.DataUpdate{
-			Type: models.SourceTypeConfluence,
-			Body: compressed,
-			ID:   uuid.String(),
-		}
-		serialized, err := json.Marshal(dataUpdate)
-		if err != nil {
-			return err
-		}
-		log.Printf("Serialized data: %s", serialized)
-
-		// Send message to SQS
-		err = sqsClient.SendMessage(ctx, string(serialized))
-		if err != nil {
-			return fmt.Errorf("failed to send message to SQS: %w", err)
-		}
-
-		log.Printf("Sent page '%s' to SQS", result.Title)
-		log.Printf("Title: %s", result.Title)
-		log.Println("---")
 	}
-
 	return nil
 }
 
+// main starts the Lambda handler.
 func main() {
 	lambda.Start(handler)
 }

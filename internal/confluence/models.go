@@ -2,17 +2,20 @@ package confluence
 
 import "time"
 
+// ConfluenceSearchResultItem represents a single result from a Confluence search.
+type ConfluenceSearchResultItem struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Status string `json:"status"`
+	Title  string `json:"title"`
+}
+
 type SearchResult struct {
-	Results []struct {
-		ID     string `json:"id"`
-		Type   string `json:"type"`
-		Status string `json:"status"`
-		Title  string `json:"title"`
-	} `json:"results"`
-	Start     int `json:"start"`
-	Limit     int `json:"limit"`
-	Size      int `json:"size"`
-	TotalSize int `json:"totalSize"`
+	Results   []ConfluenceSearchResultItem `json:"results"`
+	Start     int                          `json:"start"`
+	Limit     int                          `json:"limit"`
+	Size      int                          `json:"size"`
+	TotalSize int                          `json:"totalSize"`
 }
 
 type Space struct {
