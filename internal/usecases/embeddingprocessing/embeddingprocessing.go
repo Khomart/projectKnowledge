@@ -1,6 +1,7 @@
 package embeddingprocessing
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -187,8 +188,31 @@ func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) erro
 	log.Printf("Missing Topics (%d): %v", len(analysis.MissingTopics), analysis.MissingTopics)
 	log.Printf("Suggestions (%d): %v", len(analysis.Questions), analysis.Questions)
 
-	// TODO: Store the analysis results in OpenSearch or send to a notification system
-	// For now, we'll just log the results
+	// Prepare the update payload
+	updateBody := map[string]interface{}{
+		"doc": map[string]interface{}{
+			"gap_analysis": analysis,
+		},
+	}
+
+	// Marshal the update body to JSON
+	updateJSON, err := json.Marshal(updateBody)
+	if err != nil {
+		return fmt.Errorf("failed to marshal update body: %w", err)
+	}
+
+	// Create and execute the update request
+	updateReq := &opensearchapi.UpdateRequest{
+		Index:      "knowledge_base",
+		DocumentID: id,
+		Body:       bytes.NewReader(updateJSON),
+	}
+
+	resp, err = updateReq.Do(ctx, ep.openSearchClient)
+	if err != nil {
+		return fmt.Errorf("failed to update document in OpenSearch: %w", err)
+	}
+	defer resp.Body.Close()
 
 	return nil
 }
