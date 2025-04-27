@@ -8,12 +8,11 @@ import (
 	"fmt"
 	"log"
 	"projectKnowledge/internal/models"
+	"projectKnowledge/pkg/retry"
 	"projectKnowledge/pkg/utils"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 )
 
 // SQSClient is an interface for sending messages to SQS (for testability).
@@ -22,25 +21,25 @@ type SQSClient interface {
 	SendMessage(ctx context.Context, message string) error
 }
 
-// BedrockClient abstracts the Bedrock model invocation for testability.
-type BedrockClient interface {
-	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
-}
-
 type EmbeddingDocument interface {
 	IndexDocument(ctx context.Context, document models.OpenSearchEntry) (string, error)
+}
+
+// BedrockWrapper abstracts the Bedrock wrapper for usecase-level testability.
+type BedrockWrapper interface {
+	GenerateEmbedding(ctx context.Context, text string, opts ...retry.Option) ([]float32, error)
 }
 
 // EmbeddingGenerator handles the business logic for processing Confluence updates,
 // generating embeddings, storing them in OpenSearch, and sending results to SQS.
 type EmbeddingGenerator struct {
-	bedrockClient     BedrockClient
+	bedrockClient     BedrockWrapper
 	embeddingDocument EmbeddingDocument
 	sqsClient         SQSClient
 }
 
 // NewEmbeddingGenerator constructs a new EmbeddingGenerator with all dependencies injected.
-func NewEmbeddingGenerator(bedrockClient BedrockClient, embeddingDocument EmbeddingDocument, sqsClient SQSClient) *EmbeddingGenerator {
+func NewEmbeddingGenerator(bedrockClient BedrockWrapper, embeddingDocument EmbeddingDocument, sqsClient SQSClient) *EmbeddingGenerator {
 	return &EmbeddingGenerator{
 		bedrockClient:     bedrockClient,
 		embeddingDocument: embeddingDocument,
@@ -148,28 +147,7 @@ func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string
 
 // generateEmbedding generates an embedding for the given text using Bedrock.
 func (eg *EmbeddingGenerator) generateEmbedding(ctx context.Context, text []byte) ([]float32, error) {
-	requestBody := struct {
-		InputText string `json:"inputText"`
-	}{
-		InputText: string(text),
-	}
-	jsonBody, err := json.Marshal(requestBody)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request body: %w", err)
-	}
-	input := &bedrockruntime.InvokeModelInput{
-		ModelId: aws.String("amazon.titan-embed-text-v1"),
-		Body:    jsonBody,
-	}
-	resp, err := eg.bedrockClient.InvokeModel(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	var result struct {
-		Embedding []float32 `json:"embedding"`
-	}
-	err = json.Unmarshal(resp.Body, &result)
-	return result.Embedding, err
+	return eg.bedrockClient.GenerateEmbedding(ctx, string(text))
 }
 
 // OS index

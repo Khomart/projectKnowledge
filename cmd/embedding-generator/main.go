@@ -11,6 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 
+	"projectKnowledge/internal/clients/bedrock"
+
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
 )
@@ -41,8 +43,9 @@ func init() {
 	embeddingDocument := embeddingdocument.NewEmbeddingDocument(osWrapper)
 
 	bedrockClient := bedrockruntime.NewFromConfig(cfg)
+	bedrockWrapper := bedrock.New(bedrockClient)
 
-	embeddingGenerator = embeddinggenerator.NewEmbeddingGenerator(bedrockClient, embeddingDocument, sqsClient)
+	embeddingGenerator = embeddinggenerator.NewEmbeddingGenerator(bedrockWrapper, embeddingDocument, sqsClient)
 }
 
 func handler(ctx context.Context, sqsEvent events.SQSEvent) error {

@@ -7,33 +7,27 @@ import (
 	"fmt"
 	"log"
 	"projectKnowledge/internal/models"
+	"projectKnowledge/pkg/retry"
 	"strings"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 )
-
-// BedrockClient abstracts the Bedrock model invocation for testability.
-// It is implemented by the real Bedrock client and can be mocked in tests.
-type BedrockClient interface {
-	// InvokeModel calls the Bedrock model with the given input and returns the output.
-	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
-}
 
 type EmbeddingDocument interface {
 	GetDocument(ctx context.Context, id string) (*models.Document, error)
 	UpdateDocument(ctx context.Context, id string, updateBody map[string]interface{}) error
 	SearchSimilar(ctx context.Context, vector []float32, threshold float32) ([]models.DocumentVector, error)
 }
+type BedrockWrapper interface {
+	ReasoningRequest(ctx context.Context, modelId string, body any, opts ...retry.Option) ([]byte, error)
+}
 
 // EmbeddingProcessor handles gap analysis and embedding processing for documents.
 type EmbeddingProcessor struct {
-	bedrockClient     BedrockClient
+	bedrockClient     BedrockWrapper
 	embeddingDocument EmbeddingDocument
 }
 
 // NewEmbeddingProcessor constructs a new EmbeddingProcessor with all dependencies injected.
-func NewEmbeddingProcessor(bedrockClient BedrockClient, embeddingDocument EmbeddingDocument) *EmbeddingProcessor {
+func NewEmbeddingProcessor(bedrockClient BedrockWrapper, embeddingDocument EmbeddingDocument) *EmbeddingProcessor {
 	return &EmbeddingProcessor{
 		bedrockClient:     bedrockClient,
 		embeddingDocument: embeddingDocument,
@@ -98,7 +92,6 @@ func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) erro
 
 // analyzeGaps analyzes the original document and related documents to identify gaps and suggestions.
 func (ep *EmbeddingProcessor) analyzeGaps(ctx context.Context, originalDoc *models.Document, relatedDocs []models.DocumentVector) (*models.GapAnalysis, error) {
-	// Prepare the prompt for Bedrock
 	prompt := fmt.Sprintf(`Analyze the following documents and identify potential gaps in the original document:
 
 Original Document:
@@ -123,7 +116,6 @@ Format the response as a JSON object with two arrays:
 			return content.String()
 		}())
 
-	// Call Bedrock to analyze the documents
 	requestBody := struct {
 		Messages []struct {
 			Role    string `json:"role"`
@@ -149,21 +141,11 @@ Format the response as a JSON object with two arrays:
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		requestBody.MaxTokens = maxTokens
 
-		jsonBody, err := json.Marshal(requestBody)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal request body: %w", err)
-		}
-
-		input := &bedrockruntime.InvokeModelInput{
-			ModelId: aws.String("us.deepseek.r1-v1:0"),
-			Body:    jsonBody,
-		}
-
-		resp, err := ep.bedrockClient.InvokeModel(ctx, input)
+		respBody, err := ep.bedrockClient.ReasoningRequest(ctx, "us.deepseek.r1-v1:0", requestBody, retry.WithMaxRetries(maxRetries))
 		if err != nil {
 			return nil, fmt.Errorf("failed to invoke Bedrock model: %w", err)
 		}
-		log.Printf("response body: %s", resp.Body)
+		log.Printf("response body: %s", respBody)
 
 		var result struct {
 			Choices []struct {
@@ -175,7 +157,7 @@ Format the response as a JSON object with two arrays:
 			} `json:"choices"`
 		}
 
-		if err := json.Unmarshal(resp.Body, &result); err != nil {
+		if err := json.Unmarshal(respBody, &result); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal Bedrock response: %w", err)
 		}
 
@@ -187,7 +169,6 @@ Format the response as a JSON object with two arrays:
 
 		log.Printf("result's completion: %s", result.Choices[0].Message.Content)
 
-		// Extract the JSON part from the completion
 		jsonStart := strings.Index(result.Choices[0].Message.Content, "{")
 		jsonEnd := strings.LastIndex(result.Choices[0].Message.Content, "}")
 		if jsonStart == -1 || jsonEnd == -1 {
