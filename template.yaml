@@ -161,6 +161,67 @@ Resources:
       VisibilityTimeout: 300
       MessageRetentionPeriod: 1209600  # 14 days
 
+  UpdateProcessorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: UpdateProcessorPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt EmbeddingQueue.Arn
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource: !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:model/anthropic.claude-v2'
+              - Effect: Allow
+                Action:
+                  - es:ESHttpGet
+                  - es:ESHttpPost
+                  - es:ESHttpPut
+                  - es:ESHttpDelete
+                Resource: !Sub 'arn:aws:es:${AWS::Region}:${AWS::AccountId}:domain/vectordomain/*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-update-processor:*'
+
+  UpdateProcessor:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-update-processor'
+      Runtime: provided.al2
+      Handler: bootstrap
+      CodeUri: cmd/update-processor
+      Role: !GetAtt UpdateProcessorRole.Arn
+      Environment:
+        Variables:
+          OPENSEARCH_DOMAIN: !Sub 'https://search-vectordomain-idpqrnqkwzdb5rhi7h4ldemvy4.us-east-1.es.amazonaws.com/'
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt EmbeddingQueue.Arn
+            BatchSize: 1
+
 Outputs:
   ConfluenceParserFunction:
     Description: "Confluence Parser Lambda Function ARN"
@@ -174,3 +235,6 @@ Outputs:
   EmbeddingQueueURL:
     Description: "URL of the Embedding Queue"
     Value: !Ref EmbeddingQueue
+  UpdateProcessorFunction:
+    Description: "Update Processor Lambda Function ARN"
+    Value: !GetAtt UpdateProcessor.Arn

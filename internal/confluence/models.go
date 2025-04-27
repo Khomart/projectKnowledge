@@ -39,18 +39,23 @@ type Links struct {
 }
 
 type ConfluencePage struct {
-	ParentType  string                 `json:"parentType"`
-	OwnerID     string                 `json:"ownerId"`
-	LastOwnerID *string                `json:"lastOwnerId"` // Nullable fields should use a pointer
-	CreatedAt   time.Time              `json:"createdAt"`
-	AuthorID    string                 `json:"authorId"`
-	Position    int                    `json:"position"`
-	Version     Version                `json:"version"`
-	Title       string                 `json:"title"`
-	Status      string                 `json:"status"`
-	Body        map[string]interface{} `json:"body"` // Use a map for a flexible JSON object
-	ParentID    string                 `json:"parentId"`
-	SpaceID     string                 `json:"spaceId"`
-	ID          string                 `json:"id"`
-	Links       Links                  `json:"_links"`
+	ID                  string                 `json:"id"`
+	Type                string                 `json:"type"`
+	Status              string                 `json:"status"`
+	Title               string                 `json:"title"`
+	MacroRenderedOutput map[string]interface{} `json:"macroRenderedOutput"`
+	Body                struct {
+		Storage struct {
+			Value           string            `json:"value"`
+			Representation  string            `json:"representation"`
+			EmbeddedContent []interface{}     `json:"embeddedContent"`
+			Expandable      map[string]string `json:"_expandable"`
+		} `json:"storage"`
+		Expandable map[string]string `json:"_expandable"`
+	} `json:"body"`
+	Extensions struct {
+		Position int `json:"position"`
+	} `json:"extensions"`
+	Expandable map[string]string `json:"_expandable"`
+	Links      Links             `json:"_links"`
 }

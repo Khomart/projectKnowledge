@@ -38,7 +38,7 @@ type queryParam struct {
 const (
 	searchURLString    = `rest/api/content/search`
 	cqlParameterString = `type=page AND lastmodified >= "%s" AND lastmodified<="%s" ORDER BY lastmodified ASC`
-	pageURL            = "api/v2/pages/%s?expand=body.storage"
+	pageURL            = "rest/api/content/%s?expand=body.storage"
 	baseURL            = "https://%s.atlassian.net/wiki"
 )
 

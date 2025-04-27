@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"projectKnowledge/internal/awsimplementation"
+	"projectKnowledge/internal/models"
 	"projectKnowledge/internal/usecases/embeddinggenerator"
 
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -47,7 +49,7 @@ func init() {
 }
 
 func handler(ctx context.Context, sqsEvent events.SQSEvent) error {
-	log.Println("Start")
+	log.Println("Starting embedding generator")
 	log.Printf("Found %d records updated", len(sqsEvent.Records))
 	for _, record := range sqsEvent.Records {
 		id, err := embeddingGenerator.ProcessConfluenceUpdate(ctx, record.Body)
@@ -56,7 +58,13 @@ func handler(ctx context.Context, sqsEvent events.SQSEvent) error {
 			return err
 		}
 		log.Println("Processing create")
-		sqsClient.SendMessage(ctx, id)
+		ei := models.EmbeddingInsertion{DocumentID: id}
+		serialized, err := json.Marshal(ei)
+		if err != nil {
+			log.Printf("Failed to marshal embedding insertion: %s", err.Error())
+			return err
+		}
+		sqsClient.SendMessage(ctx, string(serialized))
 	}
 	return nil
 }

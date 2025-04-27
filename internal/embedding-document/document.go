@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"projectKnowledge/internal/models"
 
@@ -102,7 +103,19 @@ func (ed *EmbeddingDocument) SearchSimilar(ctx context.Context, vector []float32
 	}
 
 	log.Printf("Decoding search response")
-	if err := json.NewDecoder(resp.Body).Decode(&searchResults); err != nil {
+
+	// Read the response body into a buffer
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		log.Printf("Error reading response body: %v", err)
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	// Log the raw response
+	log.Printf("Raw response: %s", string(bodyBytes))
+
+	// Create a new reader from the buffer for JSON decoding
+	if err := json.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&searchResults); err != nil {
 		log.Printf("Error decoding search response: %v", err)
 		return nil, fmt.Errorf("failed to decode search response: %w", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"projectKnowledge/internal/models"
 	"projectKnowledge/internal/usecases/embeddingprocessing"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -15,11 +16,9 @@ import (
 
 var embeddingProcessor *embeddingprocessing.EmbeddingProcessor
 
-type MessageBody struct {
-	DocumentID string `json:"documentId"`
-}
-
 func init() {
+	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
+
 	ctx := context.Background()
 	// Load AWS configuration
 	cfg, err := config.LoadDefaultConfig(ctx)
@@ -39,19 +38,19 @@ func init() {
 func handleRequest(ctx context.Context, sqsEvent events.SQSEvent) error {
 	// Process each message in the batch
 	for _, message := range sqsEvent.Records {
-		var msgBody MessageBody
-		if err := json.Unmarshal([]byte(message.Body), &msgBody); err != nil {
-			log.Printf("Error unmarshaling message body: %v", err)
+		var ei models.EmbeddingInsertion
+		if err := json.Unmarshal([]byte(message.Body), &ei); err != nil {
+			log.Printf("Error unmarshaling message body, message.Body: %s, error: %v", message.Body, err)
 			continue
 		}
 
 		// Process the document update
-		if err := embeddingProcessor.ProcessUpdate(ctx, msgBody.DocumentID); err != nil {
-			log.Printf("Error processing document %s: %v", msgBody.DocumentID, err)
+		if err := embeddingProcessor.ProcessUpdate(ctx, ei.DocumentID); err != nil {
+			log.Printf("Error processing document %s: %v", ei.DocumentID, err)
 			continue
 		}
 
-		log.Printf("Successfully processed document %s", msgBody.DocumentID)
+		log.Printf("Successfully processed document %s", ei.DocumentID)
 	}
 
 	return nil

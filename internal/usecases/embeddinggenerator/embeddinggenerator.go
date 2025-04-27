@@ -18,10 +18,6 @@ import (
 	requestsigner "github.com/opensearch-project/opensearch-go/v2/signer/awsv2"
 )
 
-// const (
-// 	prompt =
-// )
-
 type Request struct {
 	Prompt            string   `json:"prompt"`
 	MaxTokensToSample int      `json:"max_tokens_to_sample"`
@@ -96,12 +92,9 @@ func (eg *EmbeddingGenerator) ProcessConfluenceUpdate(ctx context.Context, data 
 	if err := json.Unmarshal([]byte(decompressed), &confluencePage); err != nil {
 		return "", fmt.Errorf("failed to unmarshal content message: %w", err)
 	}
-	metadata := map[string]any{
-		"author": confluencePage.AuthorID,
-	}
 
 	// Store the embedding in OpenSearch
-	id, err := eg.storeEmbedding(ctx, string(decompressed), embedding, metadata)
+	id, err := eg.storeEmbedding(ctx, string(decompressed), embedding, nil)
 	if err != nil {
 		return "", fmt.Errorf("store embedding: %w", err)
 	}

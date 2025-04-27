@@ -19,9 +19,19 @@ type DocumentVector struct {
 	Metadata interface{} `json:"metadata"`
 }
 
+type GapAnalysis struct {
+	MissingTopics []string `json:"missing_topics"`
+	Questions     []string `json:"questions"`
+}
+
 type OpenSearchEntry struct {
-	Content   string      `json:"content"`
-	Vector    []float32   `json:"vector"`
-	Metadata  interface{} `json:"metadata"`
-	Timestamp time.Time   `json:"timestamp"`
+	Content     string       `json:"content"`
+	Vector      []float32    `json:"vector"`
+	Metadata    interface{}  `json:"metadata"`
+	Timestamp   time.Time    `json:"timestamp"`
+	GapAnalysis *GapAnalysis `json:"gap_analysis,omitempty"`
+}
+
+type EmbeddingInsertion struct {
+	DocumentID string `json:"documentId"`
 }
