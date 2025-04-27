@@ -2,15 +2,15 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"log"
-	"os"
 	"projectKnowledge/internal/awsimplementation"
-	"projectKnowledge/internal/models"
 	"projectKnowledge/internal/usecases/embeddinggenerator"
+	"projectKnowledge/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	opensearch "github.com/opensearch-project/opensearch-go/v2"
+	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
@@ -18,6 +18,16 @@ import (
 
 var embeddingGenerator *embeddinggenerator.EmbeddingGenerator
 var sqsClient *awsimplementation.SQSClient
+
+// openSearchClientWrapper implements the embeddinggenerator.OpenSearchClient interface
+// by wrapping an *opensearch.Client.
+type openSearchClientWrapper struct {
+	client *opensearch.Client
+}
+
+func (w *openSearchClientWrapper) Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error) {
+	return req.Do(ctx, w.client)
+}
 
 func init() {
 	// Set log flags to include file and line information
@@ -28,45 +38,24 @@ func init() {
 		log.Printf("Failed to load config: %s", err.Error())
 		panic(err)
 	}
-	queueURL := os.Getenv("EMBEDDING_QUEUE_URL")
-	if queueURL == "" {
-		log.Printf("EMBEDDING_QUEUE_URL is not set")
-		panic(fmt.Errorf("EMBEDDING_QUEUE_URL is not set"))
-	}
-	opensearchDomain := os.Getenv("OPENSEARCH_DOMAIN")
-	if opensearchDomain == "" {
-		log.Printf("OPENSEARCH_DOMAIN is not set")
-		panic(fmt.Errorf("OPENSEARCH_DOMAIN is not set"))
-	}
+	queueURL := utils.MustGetenv("EMBEDDING_QUEUE_URL")
+	sqsClient = awsimplementation.NewSQSClient(cfg, queueURL)
 
-	eg, err := embeddinggenerator.NewEmbeddingGenerator(cfg, opensearchDomain)
+	opensearchDomain := utils.MustGetenv("OPENSEARCH_DOMAIN")
+
+	osWrapper, err := awsimplementation.NewOpenSearchClientWrapper(cfg, opensearchDomain)
 	if err != nil {
-		log.Printf("Failed to create knowledge builder: %s", err.Error())
+		log.Printf("Failed to create OpenSearch client: %s", err.Error())
 		panic(err)
 	}
-	embeddingGenerator = eg
-	sqsClient = awsimplementation.NewSQSClient(cfg, queueURL)
+
+	bedrockClient := bedrockruntime.NewFromConfig(cfg)
+
+	embeddingGenerator = embeddinggenerator.NewEmbeddingGenerator(bedrockClient, osWrapper, sqsClient)
 }
 
 func handler(ctx context.Context, sqsEvent events.SQSEvent) error {
-	log.Println("Starting embedding generator")
-	log.Printf("Found %d records updated", len(sqsEvent.Records))
-	for _, record := range sqsEvent.Records {
-		id, err := embeddingGenerator.ProcessConfluenceUpdate(ctx, record.Body)
-		if err != nil {
-			log.Printf("Failed to process confluence update: %s", err.Error())
-			return err
-		}
-		log.Println("Processing create")
-		ei := models.EmbeddingInsertion{DocumentID: id}
-		serialized, err := json.Marshal(ei)
-		if err != nil {
-			log.Printf("Failed to marshal embedding insertion: %s", err.Error())
-			return err
-		}
-		sqsClient.SendMessage(ctx, string(serialized))
-	}
-	return nil
+	return embeddingGenerator.HandleSQSEvent(ctx, sqsEvent)
 }
 
 func main() {

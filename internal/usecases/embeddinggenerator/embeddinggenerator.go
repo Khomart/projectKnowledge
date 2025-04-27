@@ -1,3 +1,5 @@
+// Package embeddinggenerator provides the usecase logic for processing Confluence updates,
+// generating embeddings, and managing OpenSearch and SQS interactions for the embedding generator Lambda.
 package embeddinggenerator
 
 import (
@@ -6,65 +8,102 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"projectKnowledge/internal/confluence"
 	"projectKnowledge/internal/models"
 	"projectKnowledge/pkg/utils"
 	"time"
 
+	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	opensearch "github.com/opensearch-project/opensearch-go/v2"
 	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
-	requestsigner "github.com/opensearch-project/opensearch-go/v2/signer/awsv2"
 )
 
-type Request struct {
-	Prompt            string   `json:"prompt"`
-	MaxTokensToSample int      `json:"max_tokens_to_sample"`
-	Temperature       float64  `json:"temperature,omitempty"`
-	TopP              float64  `json:"top_p,omitempty"`
-	TopK              int      `json:"top_k,omitempty"`
-	StopSequences     []string `json:"stop_sequences,omitempty"`
+// SQSClient is an interface for sending messages to SQS (for testability).
+type SQSClient interface {
+	// SendMessage sends a message to SQS.
+	SendMessage(ctx context.Context, message string) error
 }
 
-type ContentMessage struct {
-	Source      string  `json:"source"`
-	ContentType string  `json:"content_type"`
-	ContentID   string  `json:"content_id"`
-	Timestamp   string  `json:"timestamp"`
-	Payload     Payload `json:"payload"`
+// BedrockClient abstracts the Bedrock model invocation for testability.
+type BedrockClient interface {
+	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
 }
 
-type Payload struct {
-	Title    string         `json:"title"`
-	Content  string         `json:"content"`
-	Metadata map[string]any `json:"metadata"`
+// OpenSearchClient abstracts the OpenSearch index operation for testability.
+type OpenSearchClient interface {
+	Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error)
 }
 
+// EmbeddingGenerator handles the business logic for processing Confluence updates,
+// generating embeddings, storing them in OpenSearch, and sending results to SQS.
 type EmbeddingGenerator struct {
-	bedrockClient    *bedrockruntime.Client
-	openSearchClient *opensearch.Client
+	bedrockClient    BedrockClient
+	openSearchClient OpenSearchClient
+	sqsClient        SQSClient
 }
 
-func NewEmbeddingGenerator(cfg aws.Config, opensearchDomain string) (*EmbeddingGenerator, error) {
-	signer, err := requestsigner.NewSignerWithService(cfg, "es")
-	if err != nil {
-		return nil, fmt.Errorf("failed to create signer: %w", err)
-	}
-	osClient, err := opensearch.NewClient(opensearch.Config{
-		Addresses: []string{opensearchDomain},
-		Signer:    signer,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create OpenSearch client: %w", err)
-	}
+// NewEmbeddingGenerator constructs a new EmbeddingGenerator with all dependencies injected.
+func NewEmbeddingGenerator(bedrockClient BedrockClient, openSearchClient OpenSearchClient, sqsClient SQSClient) *EmbeddingGenerator {
 	return &EmbeddingGenerator{
-		bedrockClient:    bedrockruntime.NewFromConfig(cfg),
-		openSearchClient: osClient,
-	}, nil
+		bedrockClient:    bedrockClient,
+		openSearchClient: openSearchClient,
+		sqsClient:        sqsClient,
+	}
 }
 
-func (eg *EmbeddingGenerator) ProcessConfluenceUpdate(ctx context.Context, data string) (string, error) {
+// HandleSQSEvent processes an SQS event, generates embeddings for each record, and sends results to SQS.
+// It logs a summary and returns an aggregated error if any records fail.
+func (eg *EmbeddingGenerator) HandleSQSEvent(ctx context.Context, sqsEvent events.SQSEvent) error {
+	log.Println("Starting embedding generator")
+	log.Printf("Found %d records updated", len(sqsEvent.Records))
+	var errorMessages []string
+	successCount := 0
+	for i, record := range sqsEvent.Records {
+		id, err := eg.processConfluenceUpdate(ctx, record.Body)
+		if err != nil {
+			errMsg := fmt.Sprintf("Record %d: Failed to process confluence update: %s", i, err.Error())
+			log.Println(errMsg)
+			errorMessages = append(errorMessages, errMsg)
+			continue
+		}
+		log.Println("Processing create")
+		ei := models.EmbeddingInsertion{DocumentID: id}
+		serialized, err := json.Marshal(ei)
+		if err != nil {
+			errMsg := fmt.Sprintf("Record %d: Failed to marshal embedding insertion: %s", i, err.Error())
+			log.Println(errMsg)
+			errorMessages = append(errorMessages, errMsg)
+			continue
+		}
+		if err := eg.sqsClient.SendMessage(ctx, string(serialized)); err != nil {
+			errMsg := fmt.Sprintf("Record %d: Failed to send embedding insertion to SQS: %s", i, err.Error())
+			log.Println(errMsg)
+			errorMessages = append(errorMessages, errMsg)
+			continue
+		}
+		successCount++
+	}
+	log.Printf("Embedding generator summary: %d succeeded, %d failed", successCount, len(errorMessages))
+	if len(errorMessages) > 0 {
+		return fmt.Errorf("errors occurred during SQS event processing:\n%s", joinWithNewlines(errorMessages))
+	}
+	return nil
+}
+
+// joinWithNewlines joins a slice of strings with newlines.
+func joinWithNewlines(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	result := lines[0]
+	for _, line := range lines[1:] {
+		result += "\n" + line
+	}
+	return result
+}
+
+// processConfluenceUpdate processes a single Confluence update and returns the new document ID.
+func (eg *EmbeddingGenerator) processConfluenceUpdate(ctx context.Context, data string) (string, error) {
 	log.Printf("Processing confluence update: %s", data)
 	var du models.DataUpdate
 	err := json.Unmarshal([]byte(data), &du)
@@ -85,14 +124,6 @@ func (eg *EmbeddingGenerator) ProcessConfluenceUpdate(ctx context.Context, data 
 	}
 	log.Printf("Generated embedding: %v", embedding)
 
-	// Parse the decompressed data to get metadata
-	// TODO: This is a temporary solution to get the metadata
-	// TODO: We need to get the metadata from the source based on the type of the content
-	var confluencePage confluence.ConfluencePage
-	if err := json.Unmarshal([]byte(decompressed), &confluencePage); err != nil {
-		return "", fmt.Errorf("failed to unmarshal content message: %w", err)
-	}
-
 	// Store the embedding in OpenSearch
 	id, err := eg.storeEmbedding(ctx, string(decompressed), embedding, nil)
 	if err != nil {
@@ -103,6 +134,7 @@ func (eg *EmbeddingGenerator) ProcessConfluenceUpdate(ctx context.Context, data 
 	return id, nil
 }
 
+// storeEmbedding stores the embedding in OpenSearch and returns the new document ID.
 func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string, vector []float32, metadata map[string]any) (string, error) {
 	document := models.OpenSearchEntry{
 		Content:   content,
@@ -110,32 +142,26 @@ func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string
 		Metadata:  metadata,
 		Timestamp: time.Now(),
 	}
-
 	documentJSON, err := json.Marshal(document)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal document: %w", err)
 	}
-
 	indexReq := &opensearchapi.IndexRequest{
 		Index: "knowledge_base",
 		Body:  bytes.NewReader(documentJSON),
 	}
-
-	resp, err := indexReq.Do(ctx, eg.openSearchClient)
+	resp, err := eg.openSearchClient.Do(ctx, indexReq)
 	if err != nil {
 		return "", fmt.Errorf("failed to index document: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.IsError() {
 		var result map[string]any
 		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 			return "", fmt.Errorf("failed to decode error response: %w", err)
 		}
-
 		return "", fmt.Errorf("OpenSearch error: %v", result)
 	}
-
 	var result struct {
 		ID string `json:"_id"`
 	}
@@ -145,28 +171,25 @@ func (eg *EmbeddingGenerator) storeEmbedding(ctx context.Context, content string
 	return result.ID, nil
 }
 
-func (kb *EmbeddingGenerator) generateEmbedding(ctx context.Context, text []byte) ([]float32, error) {
+// generateEmbedding generates an embedding for the given text using Bedrock.
+func (eg *EmbeddingGenerator) generateEmbedding(ctx context.Context, text []byte) ([]float32, error) {
 	requestBody := struct {
 		InputText string `json:"inputText"`
 	}{
 		InputText: string(text),
 	}
-
 	jsonBody, err := json.Marshal(requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request body: %w", err)
 	}
-
 	input := &bedrockruntime.InvokeModelInput{
 		ModelId: aws.String("amazon.titan-embed-text-v1"),
 		Body:    jsonBody,
 	}
-
-	resp, err := kb.bedrockClient.InvokeModel(ctx, input)
+	resp, err := eg.bedrockClient.InvokeModel(ctx, input)
 	if err != nil {
 		return nil, err
 	}
-
 	var result struct {
 		Embedding []float32 `json:"embedding"`
 	}
