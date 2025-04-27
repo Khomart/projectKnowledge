@@ -142,48 +142,65 @@ Format the response as a JSON object with two arrays:
 			},
 		},
 		Temperature: 0.7,
-		MaxTokens:   1000,
 	}
 
-	jsonBody, err := json.Marshal(requestBody)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request body: %w", err)
+	maxTokens := 1000
+	maxRetries := 3
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		requestBody.MaxTokens = maxTokens
+
+		jsonBody, err := json.Marshal(requestBody)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal request body: %w", err)
+		}
+
+		input := &bedrockruntime.InvokeModelInput{
+			ModelId: aws.String("us.deepseek.r1-v1:0"),
+			Body:    jsonBody,
+		}
+
+		resp, err := ep.bedrockClient.InvokeModel(ctx, input)
+		if err != nil {
+			return nil, fmt.Errorf("failed to invoke Bedrock model: %w", err)
+		}
+		log.Printf("response body: %s", resp.Body)
+
+		var result struct {
+			Choices []struct {
+				Message struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+				} `json:"message"`
+				StopReason string `json:"stop_reason,omitempty"`
+			} `json:"choices"`
+		}
+
+		if err := json.Unmarshal(resp.Body, &result); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal Bedrock response: %w", err)
+		}
+
+		if result.Choices[0].StopReason == "length" && attempt < maxRetries {
+			log.Printf("Warning: LLM output was truncated due to max token limit. Retrying with higher limit (%d), (attempt %d)...", maxTokens, attempt+1)
+			maxTokens *= 2 // Double the limit, or set to a higher value as needed
+			continue
+		}
+
+		log.Printf("result's completion: %s", result.Choices[0].Message.Content)
+
+		// Extract the JSON part from the completion
+		jsonStart := strings.Index(result.Choices[0].Message.Content, "{")
+		jsonEnd := strings.LastIndex(result.Choices[0].Message.Content, "}")
+		if jsonStart == -1 || jsonEnd == -1 {
+			return nil, fmt.Errorf("invalid response format from Bedrock")
+		}
+
+		var analysis models.GapAnalysis
+		if err := json.Unmarshal([]byte(result.Choices[0].Message.Content[jsonStart:jsonEnd+1]), &analysis); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal analysis: %w", err)
+		}
+
+		return &analysis, nil
 	}
 
-	input := &bedrockruntime.InvokeModelInput{
-		ModelId: aws.String("us.deepseek.r1-v1:0"),
-		Body:    jsonBody,
-	}
-
-	resp, err := ep.bedrockClient.InvokeModel(ctx, input)
-	if err != nil {
-		return nil, fmt.Errorf("failed to invoke Bedrock model: %w", err)
-	}
-	log.Printf("response body: %s", resp.Body)
-
-	var result struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal Bedrock response: %w", err)
-	}
-	log.Printf("result's completion: %s", result.Choices[0].Message.Content)
-
-	// Extract the JSON part from the completion
-	jsonStart := strings.Index(result.Choices[0].Message.Content, "{")
-	jsonEnd := strings.LastIndex(result.Choices[0].Message.Content, "}")
-	if jsonStart == -1 || jsonEnd == -1 {
-		return nil, fmt.Errorf("invalid response format from Bedrock")
-	}
-
-	var analysis models.GapAnalysis
-	if err := json.Unmarshal([]byte(result.Choices[0].Message.Content[jsonStart:jsonEnd+1]), &analysis); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal analysis: %w", err)
-	}
-
-	return &analysis, nil
+	return nil, fmt.Errorf("exceeded max retries due to LLM output truncation")
 }
