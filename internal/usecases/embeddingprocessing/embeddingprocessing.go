@@ -1,3 +1,4 @@
+// Package embeddingprocessing provides the usecase logic for gap analysis and embedding processing for documents.
 package embeddingprocessing
 
 import (
@@ -13,7 +14,9 @@ import (
 )
 
 // BedrockClient abstracts the Bedrock model invocation for testability.
+// It is implemented by the real Bedrock client and can be mocked in tests.
 type BedrockClient interface {
+	// InvokeModel calls the Bedrock model with the given input and returns the output.
 	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
 }
 
@@ -37,6 +40,63 @@ func NewEmbeddingProcessor(bedrockClient BedrockClient, embeddingDocument Embedd
 	}
 }
 
+// ProcessUpdate processes a document update by fetching the document, finding similar documents,
+// performing gap analysis, and updating the document in OpenSearch.
+func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) error {
+	log.Printf("Starting to process update for document ID: %s", id)
+
+	log.Printf("Fetching document from OpenSearch with ID: %s", id)
+	document, err := ep.embeddingDocument.GetDocument(ctx, id)
+	if err != nil {
+		return fmt.Errorf("failed to get document from OpenSearch: %w", err)
+	}
+
+	log.Printf("Successfully retrieved document: ID=%s, Content length=%d, Vector length=%d",
+		document.ID,
+		len(document.Source.Content),
+		len(document.Source.Vector))
+
+	// Find similar documents using the stored vector
+	log.Printf("Searching for similar documents with vector length: %d", len(document.Source.Vector))
+	relatedDocs, err := ep.embeddingDocument.SearchSimilar(ctx, document.Source.Vector, 0.7)
+	if err != nil {
+		return fmt.Errorf("find related documents: %w", err)
+	}
+
+	log.Printf("Found %d related documents with similarity score >= 0.7", len(relatedDocs))
+	for i, doc := range relatedDocs {
+		log.Printf("Related document %d: ID=%s, Score=%.2f, Content length=%d",
+			i+1, doc.ID, doc.Score, len(doc.Content))
+	}
+
+	// Analyze the documents and identify gaps
+	log.Printf("Starting gap analysis for document %s", id)
+	analysis, err := ep.analyzeGaps(ctx, document, relatedDocs)
+	if err != nil {
+		return fmt.Errorf("analyze gaps: %w", err)
+	}
+
+	// Log the analysis results
+	log.Printf("Gap Analysis for document %s:", id)
+	log.Printf("Missing Topics (%d): %v", len(analysis.MissingTopics), analysis.MissingTopics)
+	log.Printf("Suggestions (%d): %v", len(analysis.Questions), analysis.Questions)
+
+	// Prepare the update payload
+	updateBody := map[string]interface{}{
+		"doc": map[string]interface{}{
+			"gap_analysis": analysis,
+		},
+	}
+
+	err = ep.embeddingDocument.UpdateDocument(ctx, id, updateBody)
+	if err != nil {
+		return fmt.Errorf("update document: %w", err)
+	}
+
+	return nil
+}
+
+// analyzeGaps analyzes the original document and related documents to identify gaps and suggestions.
 func (ep *EmbeddingProcessor) analyzeGaps(ctx context.Context, originalDoc *models.Document, relatedDocs []models.DocumentVector) (*models.GapAnalysis, error) {
 	// Prepare the prompt for Bedrock
 	prompt := fmt.Sprintf(`Analyze the following documents and identify potential gaps in the original document:
@@ -126,58 +186,4 @@ Format the response as a JSON object with two arrays:
 	}
 
 	return &analysis, nil
-}
-
-func (ep *EmbeddingProcessor) ProcessUpdate(ctx context.Context, id string) error {
-	log.Printf("Starting to process update for document ID: %s", id)
-
-	log.Printf("Fetching document from OpenSearch with ID: %s", id)
-	document, err := ep.embeddingDocument.GetDocument(ctx, id)
-	if err != nil {
-		return fmt.Errorf("failed to get document from OpenSearch: %w", err)
-	}
-
-	log.Printf("Successfully retrieved document: ID=%s, Content length=%d, Vector length=%d",
-		document.ID,
-		len(document.Source.Content),
-		len(document.Source.Vector))
-
-	// Find similar documents using the stored vector
-	log.Printf("Searching for similar documents with vector length: %d", len(document.Source.Vector))
-	relatedDocs, err := ep.embeddingDocument.SearchSimilar(ctx, document.Source.Vector, 0.7)
-	if err != nil {
-		return fmt.Errorf("find related documents: %w", err)
-	}
-
-	log.Printf("Found %d related documents with similarity score >= 0.7", len(relatedDocs))
-	for i, doc := range relatedDocs {
-		log.Printf("Related document %d: ID=%s, Score=%.2f, Content length=%d",
-			i+1, doc.ID, doc.Score, len(doc.Content))
-	}
-
-	// Analyze the documents and identify gaps
-	log.Printf("Starting gap analysis for document %s", id)
-	analysis, err := ep.analyzeGaps(ctx, document, relatedDocs)
-	if err != nil {
-		return fmt.Errorf("analyze gaps: %w", err)
-	}
-
-	// Log the analysis results
-	log.Printf("Gap Analysis for document %s:", id)
-	log.Printf("Missing Topics (%d): %v", len(analysis.MissingTopics), analysis.MissingTopics)
-	log.Printf("Suggestions (%d): %v", len(analysis.Questions), analysis.Questions)
-
-	// Prepare the update payload
-	updateBody := map[string]interface{}{
-		"doc": map[string]interface{}{
-			"gap_analysis": analysis,
-		},
-	}
-
-	err = ep.embeddingDocument.UpdateDocument(ctx, id, updateBody)
-	if err != nil {
-		return fmt.Errorf("update document: %w", err)
-	}
-
-	return nil
 }

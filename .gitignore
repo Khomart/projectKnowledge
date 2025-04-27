@@ -33,3 +33,7 @@ bootstrap
 CHATHISTORY.txt
 
 .aws-sam
+
+enhancements-tracking.md
+
+.cursor

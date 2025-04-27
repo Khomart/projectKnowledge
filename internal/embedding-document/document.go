@@ -13,10 +13,15 @@ import (
 	opensearchapi "github.com/opensearch-project/opensearch-go/v2/opensearchapi"
 )
 
+// Package embeddingdocument provides an abstraction for working with OpenSearch documents
+// for embedding and retrieval operations.
+
 // OpenSearchClient abstracts the OpenSearch index operation for testability.
 // It is implemented by the real OpenSearch client and can be mocked in tests.
 type OpenSearchClient interface {
+	// Do executes an OpenSearch API request and returns the response.
 	Do(ctx context.Context, req opensearchapi.Request) (*opensearchapi.Response, error)
+	// Perform executes a raw HTTP request against OpenSearch.
 	Perform(*http.Request) (*http.Response, error)
 }
 
@@ -30,6 +35,7 @@ func NewEmbeddingDocument(osClient OpenSearchClient) *EmbeddingDocument {
 	return &EmbeddingDocument{Client: osClient}
 }
 
+// GetDocument retrieves a document by ID from OpenSearch.
 func (ed *EmbeddingDocument) GetDocument(ctx context.Context, id string) (*models.Document, error) {
 	getReq := &opensearchapi.GetRequest{
 		Index:      "knowledge_base",
@@ -48,6 +54,7 @@ func (ed *EmbeddingDocument) GetDocument(ctx context.Context, id string) (*model
 	return &document, nil
 }
 
+// UpdateDocument updates a document in OpenSearch with the given update body.
 func (ed *EmbeddingDocument) UpdateDocument(ctx context.Context, id string, updateBody map[string]interface{}) error {
 
 	// Marshal the update body to JSON
@@ -72,6 +79,7 @@ func (ed *EmbeddingDocument) UpdateDocument(ctx context.Context, id string, upda
 	return nil
 }
 
+// SearchSimilar finds documents in OpenSearch similar to the given vector and above the threshold.
 func (ed *EmbeddingDocument) SearchSimilar(ctx context.Context, vector []float32, threshold float32) ([]models.DocumentVector, error) {
 	log.Printf("Starting findSimilarDocuments with vector length: %d and threshold: %f", len(vector), threshold)
 
