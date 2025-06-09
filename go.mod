@@ -7,7 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.36.3
 	github.com/aws/aws-sdk-go-v2/config v1.28.4
 	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.23.0
-	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.34.5
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.35.5
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.38.5
 	github.com/gofrs/uuid v4.4.0+incompatible
 	github.com/opensearch-project/opensearch-go/v2 v2.3.0
